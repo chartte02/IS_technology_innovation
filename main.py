@@ -140,7 +140,7 @@ class IDSEngine:
             logger.info("[✓] 攻击链关联分析器")
 
         # 6.7 ML 异常检测器（PDF必做：ML识别未知攻击）
-        ml_cfg = self.config.get('ml_anomaly', {})
+        ml_cfg = self.config.get('anomaly', {}).get('ml_detection', {})
         self.ml_detector = None
         self._ml_trained = False
         if ml_cfg.get('enabled', True):
@@ -239,12 +239,12 @@ class IDSEngine:
                     if result.get('is_anomalous'):
                         for anom in result.get('anomalies', []):
                             self.alert_mgr.submit({
-                                'signature_id': f"TLS-{anom.get('type','?')}",
-                                'signature_name': f"TLS Anomaly: {anom.get('desc','')}",
+                                'signature_id': f"TLS-{anom.get('code','?')}",
+                                'signature_name': f"TLS Anomaly: {anom.get('message','')}",
                                 'type': 'tls_anomaly',
                                 'category': 'backdoor',
                                 'severity': anom.get('severity', 'medium'),
-                                'description': anom.get('desc', ''),
+                                'description': anom.get('message', ''),
                                 'src_ip': parsed.get('src_ip', ''),
                                 'dst_ip': parsed.get('dst_ip', ''),
                                 'src_port': parsed.get('src_port', 0),
@@ -355,10 +355,12 @@ class IDSEngine:
             # 8c: 攻击链关联 (告警已通过 feed_batch 累积)
             if self.attack_chain_analyzer:
                 try:
-                    chain_results = self.attack_chain_analyzer.get_chains()
-                    if chain_results and chain_results.get('chains'):
+                    chains = self.attack_chain_analyzer.get_chains(min_stages=2)
+                    if chains:
                         # 攻击链已形成，保存到引擎属性供 GUI 读取
-                        self._attack_chains = chain_results
+                        self._attack_chains = {
+                            'chains': [c.to_dict() for c in chains]
+                        }
                 except Exception:
                     pass
 
@@ -396,9 +398,11 @@ class IDSEngine:
         # 刷新攻击链
         if self.attack_chain_analyzer:
             try:
-                chain_results = self.attack_chain_analyzer.get_chains()
-                if chain_results and chain_results.get('chains'):
-                    self._attack_chains = chain_results
+                chains = self.attack_chain_analyzer.get_chains(min_stages=2)
+                if chains:
+                    self._attack_chains = {
+                        'chains': [c.to_dict() for c in chains]
+                    }
             except Exception:
                 pass
 
