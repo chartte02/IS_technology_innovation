@@ -1372,7 +1372,7 @@ class IDSMainWindow(QMainWindow):
                     'category': result.get('category', ''),
                 }
         except Exception:
-            pass
+            self._log("[DEBUG] 威胁情报查询失败，回退到本地黑名单")
 
         # Fallback: 检查本地黑名单
         local_blacklist = {
@@ -1552,7 +1552,8 @@ class IDSMainWindow(QMainWindow):
                     QTableWidgetItem(alert.description))
 
         except Exception:
-            pass
+            import traceback
+            self._log(f"[WARN] UI 刷新异常（将在下次定时器触发时重试）: {traceback.format_exc()}")
 
         # 每 5 秒刷新统计图表 + 告警表格 + 攻击链
         if self._chart_time_counter % 5 == 0:
