@@ -11,7 +11,7 @@ except ImportError:
     TLSParseError = None # type: ignore
 from core.tcp_reassembler import TCPStreamReassembler, StreamBuffer
 from core.misuse_detector import SignatureMatcher, Signature
-from core.anomaly_detector import AnomalyDetector, HostStats, BaselineProfile
+from core.anomaly_detector import AnomalyDetector, HostStats, BaselineProfile, BeaconFlowStats
 from core.alert_manager import AlertManager, Alert
 from core.baseline_learner import BaselineLearner
 
@@ -28,6 +28,7 @@ __all__ = [
     'AnomalyDetector',
     'HostStats',
     'BaselineProfile',
+    'BeaconFlowStats',
     'AlertManager',
     'Alert',
     'BaselineLearner',
