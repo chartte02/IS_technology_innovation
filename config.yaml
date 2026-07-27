@@ -62,7 +62,7 @@ anomaly:
 
   # ML 异常检测（PDF必做：Isolation Forest 识别未知攻击）
   ml_detection:
-    enabled: false                   # 是否启用 ML 检测（需安装 scikit-learn）
+    enabled: true                    # 是否启用 ML 检测（需安装 scikit-learn）
     n_estimators: 100                # Isolation Forest 树的数量
     contamination: 0.05              # 预期异常比例（默认5%）
     min_samples: 20                  # 最小训练样本数
