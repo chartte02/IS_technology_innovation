@@ -498,7 +498,7 @@ class TwoStageDetector:
     CONTEXT_FEATURES = [
         'bytes_per_conn',         # 平均每连接字节数
         'syn_ratio',              # SYN / 总连接 比例
-        'port_entropy',           # 端口分布熵（扫描行为的度量）
+        'port_diversity',          # 端口/IP 比值（扫描行为的度量）
         'conn_per_second',        # 每秒连接数
     ]
 
@@ -566,12 +566,11 @@ class TwoStageDetector:
         # syn_ratio
         syn_ratio = syn_count / max(conn_count, 1)
 
-        # port_entropy: 端口分布的均匀性（扫描行为往往均匀分布）
+        # port_diversity: 端口/IP 比，扫描行为该比值偏高
         if n_ports <= 1:
-            port_entropy = 0.0
+            port_diversity = 0.0
         else:
-            # 简化熵: 用 端口数/IP数 比例近似
-            port_entropy = n_ports / max(n_ips + n_ports, 1)
+            port_diversity = n_ports / max(n_ips + n_ports, 1)
 
         # conn_per_second
         conn_per_second = conn_count / max(duration, 1)
@@ -579,7 +578,7 @@ class TwoStageDetector:
         context = np.array([
             bytes_per_conn,
             syn_ratio,
-            port_entropy,
+            port_diversity,
             conn_per_second,
         ], dtype=np.float64)
 

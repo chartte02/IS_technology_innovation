@@ -142,6 +142,8 @@ class BaselineLearner:
 
         # 如果指定了时长，启动定时器
         if duration:
+            if hasattr(self, '_timer') and self._timer:
+                self._timer.cancel()
             self._timer = threading.Timer(duration, self.stop_learning)
             self._timer.start()
 

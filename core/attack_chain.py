@@ -270,9 +270,10 @@ class AttackChainAnalyzer:
         chain.add_alert(alert)
         self._last_alert_time[src_ip] = timestamp
 
-        # 如果满足形成条件，标记为已形成
-        if chain.alert_count >= self.min_alerts and chain not in self._closed_chains:
+        # 首次达到阈值时计数一次（此后不再重复计数）
+        if chain.alert_count >= self.min_alerts and not getattr(chain, '_counted', False):
             self.total_chains_formed += 1
+            chain._counted = True
 
         logger.debug(f"攻击链更新: {src_ip} → {chain.get_stage_count()} 阶段, "
                      f"{chain.alert_count} 告警")
