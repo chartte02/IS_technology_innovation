@@ -181,6 +181,8 @@ class IDSEngine:
         self._rate_burst = rate_cfg.get('burst', 1000)
         self._rate_tokens: Dict[str, float] = {}
         self._rate_dropped = 0
+        self._last_anomaly_check = 0.0
+        self._attack_chains = {}
 
         # 注册回调解耦模块
         self.capture.add_callback(self._on_packet)
@@ -316,8 +318,6 @@ class IDSEngine:
 
         # Step 8: 定期检查异常 + ML + 攻击链（每 5 秒）
         now = time.time()
-        if not hasattr(self, '_last_anomaly_check'):
-            self._last_anomaly_check = 0.0
         if now - self._last_anomaly_check >= 5.0:
             self._last_anomaly_check = now
 
