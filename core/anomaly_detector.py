@@ -254,6 +254,8 @@ class AnomalyDetector:
             'syn_ratio', 0.8)
         self.pps_threshold = cfg.get('ddos', {}).get(
             'pps_threshold', 10000)
+        self.ddos_multi_source_threshold = cfg.get('ddos', {}).get(
+            'multi_source_threshold', 50)
 
         # ─── 自适应阈值（选做：μ±kσ 动态阈值） ───
         adaptive_cfg = cfg.get('adaptive_threshold', {})
@@ -297,6 +299,9 @@ class AnomalyDetector:
         # IP → HostStats（按窗口分桶）
         self._stats: Dict[str, HostStats] = defaultdict(HostStats) #type: ignore
         self._lock = threading.RLock()
+
+        # 多源 DDoS 跟踪: dst_ip → set of unique src_ips
+        self._ddos_dst_sources: Dict[str, set] = defaultdict(set)
 
         # 基线
         self.baseline: Optional[BaselineProfile] = None
@@ -356,6 +361,10 @@ class AnomalyDetector:
                 src_stats.syn_count += 1
             if (flags & 0x02) and (flags & 0x10):  # SYN+ACK
                 src_stats.syn_ack_count += 1
+
+            # 多源 DDoS 追踪（按目标 IP 统计不同来源 IP 数）
+            if dst_ip:
+                self._ddos_dst_sources[dst_ip].add(src_ip)
 
             # 登录检测（检查是否含登录失败特征）
             payload = parsed.get('payload', b'')
@@ -450,6 +459,10 @@ class AnomalyDetector:
                 host_alerts = self._check_host(ip, stats)
                 alerts.extend(host_alerts)
 
+            # 7. 多源 DDoS 检测（全局维度，非单主机维度）
+            ddos_alerts = self._check_ddos()
+            alerts.extend(ddos_alerts)
+
         self.total_alerts += len(alerts)
         return alerts
 
@@ -529,6 +542,33 @@ class AnomalyDetector:
                     'timestamp': time.time(),
                 })
 
+        return alerts
+
+    def _check_ddos(self) -> List[Dict]:
+        """
+        多源 DDoS 检测 — 检查是否有大量不同来源 IP 同时向同一目标发包。
+
+        Returns:
+            DDoS 告警列表（每个被攻击的目标 IP 一条告警）
+        """
+        alerts = []
+        threshold = getattr(self, 'ddos_multi_source_threshold', 50)
+        for dst_ip, sources in list(self._ddos_dst_sources.items()):
+            n_sources = len(sources)
+            if n_sources >= threshold:
+                alerts.append({
+                    'type': 'multi_source_ddos',
+                    'category': 'dos',
+                    'severity': 'critical',
+                    'src_ip': dst_ip,  # 被攻击目标作为告警主体
+                    'description': f'多源 DDoS 攻击: {n_sources} 个不同来源 IP 同时向 {dst_ip} 发包 (阈值: {threshold})',
+                    'detail': {
+                        'target_ip': dst_ip,
+                        'unique_sources': n_sources,
+                        'threshold': threshold,
+                    },
+                    'timestamp': time.time(),
+                })
         return alerts
 
     def _check_port_scan(self, ip: str, stats: HostStats) -> Optional[Dict]:
@@ -839,6 +879,7 @@ class AnomalyDetector:
                 with self._lock:
                     for stats in self._stats.values():
                         stats.reset()
+                    self._ddos_dst_sources.clear()
                     self.window_start = time.time()
                 logger.debug(f"异常检测窗口已重置 ({time.time():.0f})")
 
