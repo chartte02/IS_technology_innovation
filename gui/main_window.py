@@ -1487,11 +1487,12 @@ class IDSMainWindow(QMainWindow):
                 self.lbl_hosts.setText("Hosts: 0")
                 self.lbl_ano.setText("Anomaly: 0")
 
-            # ML 检测器状态
-            if self.engine and self.engine.ml_detector:
-                ml_ready = self.engine.ml_detector.is_ready()
+            # ML 检测器状态（使用 anomaly_detector 内部的 ML 实例）
+            if self.engine and self.engine.anomaly_detector.ml_detector:
+                ad_ml = self.engine.anomaly_detector.ml_detector
+                ml_ready = ad_ml.is_ready()
                 if ml_ready:
-                    ml_stats = self.engine.ml_detector.get_statistics()
+                    ml_stats = ad_ml.get_statistics()
                     self.lbl_ml.setText(
                         "ML: {0}/{1}".format(
                             ml_stats.get('anomalies', 0),
