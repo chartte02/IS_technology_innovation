@@ -209,17 +209,21 @@ class SignatureMatcher:
         Returns:
             (is_regex: bool, compiled: re.Pattern | str)
         """
-        # 检查正则元字符
+        # 先提取 (?i) 标志 — AC 自动机已通过 lower() 实现大小写不敏感
+        use_ignorecase = '(?i)' in pattern
+        stripped = pattern.replace('(?i)', '') if use_ignorecase else pattern
+
+        # 检查正则元字符（(?i) 已剥离，不再算作正则标志）
         regex_chars = ['.*', '.+', '[', ']', '(', ')', '\\d', '\\w', '\\s',
-                       '(?i)', '(?m)', '(?s)', '^', '$', '{']
-        is_regex = any(rc in pattern for rc in regex_chars)
+                       '(?m)', '(?s)', '^', '$', '{']
+        is_regex = any(rc in stripped for rc in regex_chars)
 
         if is_regex:
             # 处理内联标志
             try:
                 compiled = re.compile(
-                    pattern,
-                    re.IGNORECASE if '(?i)' in pattern else 0
+                    pattern,  # 用原始 pattern（含 (?i)）编译
+                    re.IGNORECASE if use_ignorecase else 0
                 )
             except re.error:
                 # 正则编译失败（如括号未闭合），降级为纯字符串匹配
@@ -227,10 +231,10 @@ class SignatureMatcher:
                     f"Invalid regex pattern, falling back to literal: {pattern[:60]}"
                 )
                 is_regex = False
-                compiled = pattern.lower()
+                compiled = stripped.lower()
         else:
             # 纯字符串，转小写用于大小写不敏感匹配
-            compiled = pattern.lower()
+            compiled = stripped.lower()
 
         return is_regex, compiled
 
