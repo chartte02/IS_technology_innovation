@@ -513,7 +513,7 @@ class AnomalyDetector:
 
         # 8. 单阶段 ML 异常检测（IF 模式）
         if self.ml_detector and self.ml_detector.is_ready():
-            ml_pred = self.ml_detector.predict(host_stats=stats, ip=ip, use_cache=True)
+            ml_pred = self.ml_detector.predict(host_stats=stats, ip=ip, use_cache=False)
             if ml_pred == -1:
                 score = self.ml_detector.decision_score(stats)
                 alerts.append({

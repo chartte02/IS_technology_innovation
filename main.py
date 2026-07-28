@@ -150,6 +150,15 @@ class IDSEngine:
             except ImportError:
                 logger.info("[✗] ML 检测器跳过 (sklearn 未安装)")
 
+        # 加载 ML 预训练模型到 anomaly_detector 的 ML 实例
+        # （anomaly_detector 内部有自己的 MLAnomalyDetector 实例，
+        #   _check_host() 使用的是那个实例，而非 main.py 的 self.ml_detector）
+        if self.anomaly_detector.ml_detector:
+            model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ml_model.joblib')
+            if os.path.exists(model_path):
+                if self.anomaly_detector.ml_detector.load_model(model_path):
+                    logger.info("[✓] ML 预训练模型已加载（即刻可用）")
+
         # 7. 数据包捕获器
         capture_cfg = self.config.get('capture', {})
         self.capture = PacketCapture(

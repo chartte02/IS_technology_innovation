@@ -90,7 +90,7 @@ anomaly:
 
 # --- 告警配置 ---
 alert:
-  enable_console_output: true      # 控制台实时输出
+  enable_console_output: false      # 控制台实时输出（答辩演示时建议关闭，避免刷屏）
   enable_file_log: true            # 文件日志
   enable_json_export: true         # JSON 导出
   json_export_file: "./alerts.json"
