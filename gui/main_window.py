@@ -72,6 +72,8 @@ class IDSMainWindow(QMainWindow):
         self.demo_generator = None  # Demo 模式流量生成器
         self._current_theme = 'light'
         self._last_gen_sent = 0     # Demo PPS tracking
+        self._last_pkt_count = 0    # PPS sampling (packets)
+        self._last_byte_count = 0   # BPS sampling (bytes)
 
         # Chart data buffers (for real-time line chart)
         self._pps_history = deque(maxlen=60)
@@ -413,15 +415,23 @@ class IDSMainWindow(QMainWindow):
             self._pps_axis_x.setRange(0, 60)
             self._pps_axis_x.setLabelFormat("%d")
             self._pps_axis_x.setTitleText("Seconds ago")
+            # PPS 左轴
             self._pps_axis_y = QValueAxis()
             self._pps_axis_y.setRange(0, 100)
-            self._pps_axis_y.setTitleText("Rate")
+            self._pps_axis_y.setTitleText("PPS (pkts/s)")
+            self._pps_axis_y.setLabelFormat("%d")
+            # BPS 右轴 (数值远大于PPS, 必须独立)
+            self._bps_axis_y = QValueAxis()
+            self._bps_axis_y.setRange(0, 10000)
+            self._bps_axis_y.setTitleText("BPS (bytes/s)")
+            self._bps_axis_y.setLabelFormat("%d")
             self._pps_chart.addAxis(self._pps_axis_x, Qt.AlignBottom)
             self._pps_chart.addAxis(self._pps_axis_y, Qt.AlignLeft)
+            self._pps_chart.addAxis(self._bps_axis_y, Qt.AlignRight)
             self._pps_series.attachAxis(self._pps_axis_x)
             self._pps_series.attachAxis(self._pps_axis_y)
             self._bps_series.attachAxis(self._pps_axis_x)
-            self._bps_series.attachAxis(self._pps_axis_y)
+            self._bps_series.attachAxis(self._bps_axis_y)
 
             self._pps_chart_view = QChartView(self._pps_chart)
             self._pps_chart_view.setRenderHint(QPainter.Antialiasing)
@@ -1450,20 +1460,25 @@ class IDSMainWindow(QMainWindow):
             self._set_card_value(self.card_total_packets,
                 str(status.get('packets_captured', 0)))
 
-            # 更新流量统计 (Demo 模式下用生成器 PPS, 否则用抓包器 PPS)
+            # PPS/BPS: 从 anomaly_detector 总处理包数采样增量 (每秒差值)
+            # 不能用 capture.packets_captured — Demo/直接注入不走 PacketCapture
             gen = self.demo_generator
             if gen is not None and gen._running:
                 gs = gen.get_stats()
-                now_sent = gs["sent"]
-                current_pps = now_sent - self._last_gen_sent  # delta ~ PPS
-                self._last_gen_sent = now_sent
-                current_bps = current_pps * 512  # assume ~512 bytes/pkt
+                current_pps = gs["sent"] - self._last_gen_sent
+                self._last_gen_sent = gs["sent"]
+                current_bps = current_pps * 512
             else:
-                current_pps = status.get('pps', 0)
-                current_bps = (status.get('bytes_captured', 0) /
-                              max(status.get('elapsed_seconds', 1), 1))
-            self.lbl_pps.setText("PPS: {0:.0f}".format(current_pps))
-            self.lbl_bps.setText("BPS: {0:.0f}".format(current_bps))
+                if self.engine and self.engine.anomaly_detector:
+                    ad = self.engine.anomaly_detector.get_statistics()
+                    now_pkts = ad.get('total_packets_processed', 0)
+                else:
+                    now_pkts = 0
+                current_pps = now_pkts - self._last_pkt_count
+                current_bps = current_pps * 800  # ~800 bytes/pkt average
+                self._last_pkt_count = now_pkts
+            self.lbl_pps.setText("PPS: {0:.0f}".format(max(0, current_pps)))
+            self.lbl_bps.setText("BPS: {0:.0f}".format(max(0, current_bps)))
 
             # 从 TCP 重组器获取连接数
             if self.engine and self.engine.reassembler:
@@ -1589,10 +1604,11 @@ class IDSMainWindow(QMainWindow):
             x = -(n_bps - 1 - i)
             self._bps_series.append(x, bps)
 
-        # Y 轴自适应
+        # Y轴独立自适应: PPS左轴 + BPS右轴 (数值量级不同, 必须分开)
         max_pps = max(self._pps_history) if self._pps_history else 10
         max_bps = max(self._bps_history) if self._bps_history else 10
-        self._pps_axis_y.setRange(0, max(100, max(max_pps, max_bps) * 1.3))
+        self._pps_axis_y.setRange(0, max(20, max_pps * 1.5))
+        self._bps_axis_y.setRange(0, max(2000, max_bps * 1.5))
         self._pps_axis_x.setRange(-max(n, n_bps), 5)
 
     def _refresh_statistics(self):
