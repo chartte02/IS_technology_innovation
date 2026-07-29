@@ -7,7 +7,7 @@
 import time
 import threading
 import logging
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Set, Optional, Tuple
 
@@ -214,6 +214,18 @@ class AdaptiveThresholdManager:
         else:
             self._observations.clear()
             self._computed.clear()
+@dataclass
+class BeaconFlowStats:
+    """Time-series state for one src -> dst service flow."""
+
+    src_ip: str
+    dst_ip: str
+    dst_port: int
+    protocol: str = 'UNKNOWN'
+    timestamps: deque = field(default_factory=deque)
+    payload_bytes: int = 0
+    packet_count: int = 0
+    last_alert_time: float = 0.0
 
 
 class AnomalyDetector:
@@ -256,6 +268,15 @@ class AnomalyDetector:
             'pps_threshold', 10000)
         self.ddos_multi_source_threshold = cfg.get('ddos', {}).get(
             'multi_source_threshold', 50)
+        beacon_cfg = cfg.get('c2_beaconing', {})
+        self.beacon_enabled = beacon_cfg.get('enabled', True)
+        self.beacon_window = beacon_cfg.get('window', 3600)
+        self.beacon_min_events = beacon_cfg.get('min_events', 5)
+        self.beacon_min_duration = beacon_cfg.get('min_duration', 60)
+        self.beacon_min_interval = beacon_cfg.get('min_interval', 5)
+        self.beacon_max_interval = beacon_cfg.get('max_interval', 3600)
+        self.beacon_max_cv = beacon_cfg.get('max_cv', 0.25)
+        self.beacon_alert_cooldown = beacon_cfg.get('alert_cooldown', 300)
 
         # ─── 自适应阈值（选做：μ±kσ 动态阈值） ───
         adaptive_cfg = cfg.get('adaptive_threshold', {})
@@ -298,6 +319,7 @@ class AnomalyDetector:
         # ─── 状态 ───
         # IP → HostStats（按窗口分桶）
         self._stats: Dict[str, HostStats] = defaultdict(HostStats) #type: ignore
+        self._beacon_flows: Dict[Tuple[str, str, int, str], BeaconFlowStats] = {}
         self._lock = threading.RLock()
 
         # 多源 DDoS 跟踪: dst_ip → set of unique src_ips
@@ -399,6 +421,9 @@ class AnomalyDetector:
             dst_stats.bytes_received += payload_len
             dst_stats.last_seen = timestamp
 
+            if self.beacon_enabled:
+                self._record_beacon_event(parsed, timestamp)
+
     # ─── 两阶段模式 ───
 
     def feed_two_stage(self, alert: Dict, host_stats=None):
@@ -462,6 +487,8 @@ class AnomalyDetector:
             # 7. 多源 DDoS 检测（全局维度，非单主机维度）
             ddos_alerts = self._check_ddos()
             alerts.extend(ddos_alerts)
+            if self.beacon_enabled:
+                alerts.extend(self._check_beaconing())
 
         self.total_alerts += len(alerts)
         return alerts
@@ -730,6 +757,112 @@ class AnomalyDetector:
                 'timestamp': time.time(),
             }
         return None
+
+    def _record_beacon_event(self, parsed: Dict[str, Any], timestamp: float) -> None:
+        """Track connection/request timing for C2 beaconing detection."""
+        src_ip = parsed.get('src_ip', '')
+        dst_ip = parsed.get('dst_ip', '')
+        dst_port = int(parsed.get('dst_port', 0) or 0)
+        flags = int(parsed.get('flags', 0) or 0)
+        payload_len = int(parsed.get('payload_len', 0) or 0)
+
+        if not src_ip or not dst_ip or dst_ip in self.whitelist_ips:
+            return
+        if dst_port in self.whitelist_ports:
+            return
+
+        # Beaconing is measured on new TCP attempts or application data events.
+        is_syn_without_ack = (flags & 0x02) and not (flags & 0x10)
+        if not is_syn_without_ack and payload_len <= 0:
+            return
+
+        app_proto = parsed.get('app_protocol', 'UNKNOWN')
+        protocol = getattr(app_proto, 'value', str(app_proto))
+        key = (src_ip, dst_ip, dst_port, protocol)
+
+        flow = self._beacon_flows.get(key)
+        if flow is None:
+            flow = BeaconFlowStats(
+                src_ip=src_ip,
+                dst_ip=dst_ip,
+                dst_port=dst_port,
+                protocol=protocol,
+            )
+            self._beacon_flows[key] = flow
+
+        flow.timestamps.append(float(timestamp))
+        flow.payload_bytes += payload_len
+        flow.packet_count += 1
+
+        cutoff = float(timestamp) - self.beacon_window
+        while flow.timestamps and flow.timestamps[0] < cutoff:
+            flow.timestamps.popleft()
+
+    def _check_beaconing(self) -> List[Dict[str, Any]]:
+        """Detect stable periodic outbound traffic to the same service."""
+        alerts: List[Dict[str, Any]] = []
+        now = time.time()
+
+        for flow in self._beacon_flows.values():
+            if now - flow.last_alert_time < self.beacon_alert_cooldown:
+                continue
+
+            timestamps = list(flow.timestamps)
+            if len(timestamps) < self.beacon_min_events:
+                continue
+
+            intervals = [
+                timestamps[i] - timestamps[i - 1]
+                for i in range(1, len(timestamps))
+                if timestamps[i] > timestamps[i - 1]
+            ]
+            if len(intervals) < self.beacon_min_events - 1:
+                continue
+
+            duration = timestamps[-1] - timestamps[0]
+            mean_interval = sum(intervals) / len(intervals)
+            if duration < self.beacon_min_duration:
+                continue
+            if mean_interval < self.beacon_min_interval:
+                continue
+            if mean_interval > self.beacon_max_interval:
+                continue
+
+            variance = sum((x - mean_interval) ** 2 for x in intervals) / len(intervals)
+            stddev = variance ** 0.5
+            cv = stddev / max(mean_interval, 0.001)
+            if cv > self.beacon_max_cv:
+                continue
+
+            score = max(0.0, min(1.0, 1.0 - (cv / max(self.beacon_max_cv, 0.001))))
+            flow.last_alert_time = now
+            alerts.append({
+                'type': 'c2_beaconing',
+                'category': 'c2',
+                'severity': 'high' if score >= 0.7 else 'medium',
+                'src_ip': flow.src_ip,
+                'dst_ip': flow.dst_ip,
+                'dst_port': flow.dst_port,
+                'app_protocol': flow.protocol,
+                'description': (
+                    f'C2 beaconing suspected: {len(timestamps)} events to '
+                    f'{flow.dst_ip}:{flow.dst_port} every {mean_interval:.1f}s '
+                    f'(cv={cv:.2f})'
+                ),
+                'detail': {
+                    'event_count': len(timestamps),
+                    'duration': duration,
+                    'mean_interval': mean_interval,
+                    'interval_stddev': stddev,
+                    'coefficient_of_variation': cv,
+                    'regularity_score': score,
+                    'payload_bytes': flow.payload_bytes,
+                    'packet_count': flow.packet_count,
+                },
+                'timestamp': now,
+            })
+
+        return alerts
 
     # ─── 基线学习 ───
 
