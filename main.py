@@ -140,9 +140,8 @@ class IDSEngine:
             logger.info("[✓] 攻击链关联分析器")
 
         # 6.7 ML 异常检测器（PDF必做：ML识别未知攻击）
-        ml_cfg = self.config.get('ml_anomaly', {})
+        ml_cfg = self.config.get('anomaly', {}).get('ml_detection', {})
         self.ml_detector = None
-        self._ml_trained = False
         if ml_cfg.get('enabled', True):
             try:
                 from core.ml_anomaly import MLAnomalyDetector
@@ -150,6 +149,15 @@ class IDSEngine:
                 logger.info("[✓] ML 异常检测器 (Isolation Forest)")
             except ImportError:
                 logger.info("[✗] ML 检测器跳过 (sklearn 未安装)")
+
+        # 加载 ML 预训练模型到 anomaly_detector 的 ML 实例
+        # （anomaly_detector 内部有自己的 MLAnomalyDetector 实例，
+        #   _check_host() 使用的是那个实例，而非 main.py 的 self.ml_detector）
+        if self.anomaly_detector.ml_detector:
+            model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ml_model.joblib')
+            if os.path.exists(model_path):
+                if self.anomaly_detector.ml_detector.load_model(model_path):
+                    logger.info("[✓] ML 预训练模型已加载（即刻可用）")
 
         # 7. 数据包捕获器
         capture_cfg = self.config.get('capture', {})
@@ -181,6 +189,8 @@ class IDSEngine:
         self._rate_burst = rate_cfg.get('burst', 1000)
         self._rate_tokens: Dict[str, float] = {}
         self._rate_dropped = 0
+        self._last_anomaly_check = 0.0
+        self._attack_chains = {}
 
         # 注册回调解耦模块
         self.capture.add_callback(self._on_packet)
@@ -239,12 +249,12 @@ class IDSEngine:
                     if result.get('is_anomalous'):
                         for anom in result.get('anomalies', []):
                             self.alert_mgr.submit({
-                                'signature_id': f"TLS-{anom.get('type','?')}",
-                                'signature_name': f"TLS Anomaly: {anom.get('desc','')}",
+                                'signature_id': f"TLS-{anom.get('code','?')}",
+                                'signature_name': f"TLS Anomaly: {anom.get('message','')}",
                                 'type': 'tls_anomaly',
                                 'category': 'backdoor',
                                 'severity': anom.get('severity', 'medium'),
-                                'description': anom.get('desc', ''),
+                                'description': anom.get('message', ''),
                                 'src_ip': parsed.get('src_ip', ''),
                                 'dst_ip': parsed.get('dst_ip', ''),
                                 'src_port': parsed.get('src_port', 0),
@@ -316,8 +326,6 @@ class IDSEngine:
 
         # Step 8: 定期检查异常 + ML + 攻击链（每 5 秒）
         now = time.time()
-        if not hasattr(self, '_last_anomaly_check'):
-            self._last_anomaly_check = 0.0
         if now - self._last_anomaly_check >= 5.0:
             self._last_anomaly_check = now
 
@@ -332,33 +340,20 @@ class IDSEngine:
                         self.attack_chain_analyzer.feed_batch(submitted)
 
             # 8b: ML 异常检测 (Isolation Forest)
-            if self.ml_detector:
-                try:
-                    # 积累数据后自动训练
-                    ad_stats = self.anomaly_detector.get_statistics()
-                    if ad_stats.get('total_hosts_tracked', 0) >= 10 and not self._ml_trained:
-                        self.ml_detector.collect_features(self.anomaly_detector)
-                        if self.ml_detector.is_ready():
-                            self.ml_detector.start_training()
-                            self._ml_trained = True
-                            logger.info("[ML] 模型训练完成")
-
-                    # 定期预测
-                    if self._ml_trained and self.ml_detector.is_ready():
-                        ml_alerts = self.ml_detector.predict_all(
-                            self.anomaly_detector)
-                        if ml_alerts:
-                            self.alert_mgr.submit_batch(ml_alerts, source='ml')
-                except Exception as e:
-                    logger.debug(f"[ML] 检测跳过: {e}")
+            # 注: ML 训练和预测已集成在 anomaly_detector 内部:
+            #   - update() 中自动收集特征 + 训练 (anomaly_detector.py:365-374)
+            #   - _check_host() 中执行预测 (anomaly_detector.py:515-530)
+            # main.py 不再重复调用，避免传参错误导致静默失败。
 
             # 8c: 攻击链关联 (告警已通过 feed_batch 累积)
             if self.attack_chain_analyzer:
                 try:
-                    chain_results = self.attack_chain_analyzer.get_chains()
-                    if chain_results and chain_results.get('chains'):
+                    chains = self.attack_chain_analyzer.get_chains(min_stages=2)
+                    if chains:
                         # 攻击链已形成，保存到引擎属性供 GUI 读取
-                        self._attack_chains = chain_results
+                        self._attack_chains = {
+                            'chains': [c.to_dict() for c in chains]
+                        }
                 except Exception:
                     pass
 
@@ -396,9 +391,11 @@ class IDSEngine:
         # 刷新攻击链
         if self.attack_chain_analyzer:
             try:
-                chain_results = self.attack_chain_analyzer.get_chains()
-                if chain_results and chain_results.get('chains'):
-                    self._attack_chains = chain_results
+                chains = self.attack_chain_analyzer.get_chains(min_stages=2)
+                if chains:
+                    self._attack_chains = {
+                        'chains': [c.to_dict() for c in chains]
+                    }
             except Exception:
                 pass
 

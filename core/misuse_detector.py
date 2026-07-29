@@ -209,17 +209,21 @@ class SignatureMatcher:
         Returns:
             (is_regex: bool, compiled: re.Pattern | str)
         """
-        # 检查正则元字符
+        # 先提取 (?i) 标志 — AC 自动机已通过 lower() 实现大小写不敏感
+        use_ignorecase = '(?i)' in pattern
+        stripped = pattern.replace('(?i)', '') if use_ignorecase else pattern
+
+        # 检查正则元字符（(?i) 已剥离，不再算作正则标志）
         regex_chars = ['.*', '.+', '[', ']', '(', ')', '\\d', '\\w', '\\s',
-                       '(?i)', '(?m)', '(?s)', '^', '$', '{']
-        is_regex = any(rc in pattern for rc in regex_chars)
+                       '(?m)', '(?s)', '^', '$', '{']
+        is_regex = any(rc in stripped for rc in regex_chars)
 
         if is_regex:
             # 处理内联标志
             try:
                 compiled = re.compile(
-                    pattern,
-                    re.IGNORECASE if '(?i)' in pattern else 0
+                    pattern,  # 用原始 pattern（含 (?i)）编译
+                    re.IGNORECASE if use_ignorecase else 0
                 )
             except re.error:
                 # 正则编译失败（如括号未闭合），降级为纯字符串匹配
@@ -227,10 +231,10 @@ class SignatureMatcher:
                     f"Invalid regex pattern, falling back to literal: {pattern[:60]}"
                 )
                 is_regex = False
-                compiled = pattern.lower()
+                compiled = stripped.lower()
         else:
             # 纯字符串，转小写用于大小写不敏感匹配
-            compiled = pattern.lower()
+            compiled = stripped.lower()
 
         return is_regex, compiled
 
@@ -352,28 +356,9 @@ class SignatureMatcher:
 
     # ─── 上下文过滤（降低误报率）───
 
-    @staticmethod
-    def _extract_web_context(parsed: Dict, payload_str: str,
-                              payload_lower: str) -> tuple:
-        """
-        从 HTTP 请求中提取 Web 攻击检测的上下文。
-        仅提取 URI 查询参数部分（? 之后），避免路径中的正常词汇触发误报。
-
-        例如:
-          /select-course?id=1 UNION SELECT  → 提取 "id=1 UNION SELECT"
-          /etc/passwd                        → 提取 "/etc/passwd" (无 ? 则全量)
-          SSH 流量                            → 保持全量
-
-        Returns:
-            (web_payload_str, web_payload_lower)
-        """
-        http_uri = parsed.get('http_uri')
-        if http_uri and '?' in http_uri:
-            # 提取查询参数部分
-            query_part = http_uri.split('?', 1)[1]
-            return query_part, query_part.lower()
-        # 非 HTTP 或无查询参数，使用全量
-        return payload_str, payload_lower
+    # 注: _extract_web_context 的上下文提取逻辑已整合到
+    # _filter_web_false_positives() 中的 _extract_http_positions()，
+    # 实现了更细粒度的 URI/header/body 分区检测。
 
     def _filter_web_false_positives(self, alerts: List[Dict],
                                      parsed: Dict,
@@ -821,7 +806,8 @@ class SignatureMatcher:
         seen = set()
         unique = []
         for alert in alerts:
-            key = (alert['signature_id'], alert['src_ip'], alert['dst_ip'])
+            key = (alert['signature_id'], alert['src_ip'], alert['dst_ip'],
+                    alert.get('dst_port', 0))
             if key not in seen:
                 seen.add(key)
                 unique.append(alert)
@@ -837,6 +823,7 @@ class SignatureMatcher:
         self._port_index.clear()
         self._proto_index.clear()
         self._threshold_states.clear()
+        self._flowbits_state.clear()
         return self.load_all()
 
     def get_signature_by_id(self, sig_id: str) -> Optional[Signature]:
@@ -896,24 +883,7 @@ class SignatureMatcher:
         return flows[:top_n]
 
 
-# ─── 简单模式匹配器（pyahocorasick 不可用时的 fallback） ───
-
-class SimpleMultiPatternMatcher:
-    """基于 Python 内置 str.find 的简单多模式匹配器"""
-
-    def __init__(self):
-        self.patterns: Dict[str, Any] = {}
-
-    def add_pattern(self, pattern: str, value: Any):
-        self.patterns[pattern] = value
-
-    def search_all(self, text: str) -> List[Tuple[int, Any]]:
-        """返回 [(position, value), ...]"""
-        results = []
-        text_lower = text.lower()
-        for pattern, value in self.patterns.items():
-            pos = text_lower.find(pattern.lower())
-            if pos >= 0:
-                results.append((pos, value))
-        results.sort()
-        return results
+# 注: SimpleMultiPatternMatcher 已被内联 fallback 替代。
+# pyahocorasick 不可用时，_match_regex() 中直接使用 `compiled in payload_lower` 做字符串匹配，
+# 逻辑更简单且覆盖所有模式类型（端口索引 + 协议索引中的字面量模式）。
+# 保留此注释以备将来需要独立的 fallback 实现。

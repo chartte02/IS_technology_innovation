@@ -1,5 +1,11 @@
 # ============================================================
 # DoS/DDoS 攻击特征库
+#
+# 注意: 本文件中的文本匹配规则（如 HOIC/LOIC/Slowloris UA）用于
+# 捕获已知 DoS 工具的 HTTP 层指纹。SYN Flood、HTTP Flood、DNS 放大
+# 等流量层 DoS 攻击的实际检测由 anomaly_detector.py 中的
+# _check_syn_flood() / _check_high_frequency() / _check_ddos()
+# 统计型检测器承担，不依赖文本特征。
 # ============================================================
 
 # --- SYN Flood ---

@@ -180,7 +180,7 @@ class PacketCapture:
                      f"持续 {elapsed:.1f} 秒")
 
     def pause(self):
-        """暂停抓包（回调仍触发但不计数）"""
+        """暂停抓包（停止处理新包，回调和计数器均暂停）"""
         self._paused = True
         logger.info("抓包已暂停")
 

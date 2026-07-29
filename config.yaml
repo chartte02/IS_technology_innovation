@@ -62,7 +62,7 @@ anomaly:
 
   # ML 异常检测（PDF必做：Isolation Forest 识别未知攻击）
   ml_detection:
-    enabled: false                   # 是否启用 ML 检测（需安装 scikit-learn）
+    enabled: true                    # 是否启用 ML 检测（需安装 scikit-learn）
     n_estimators: 100                # Isolation Forest 树的数量
     contamination: 0.05              # 预期异常比例（默认5%）
     min_samples: 20                  # 最小训练样本数
@@ -90,7 +90,7 @@ anomaly:
 
 # --- 告警配置 ---
 alert:
-  enable_console_output: true      # 控制台实时输出
+  enable_console_output: false      # 控制台实时输出（答辩演示时建议关闭，避免刷屏）
   enable_file_log: true            # 文件日志
   enable_json_export: true         # JSON 导出
   json_export_file: "./alerts.json"

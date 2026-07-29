@@ -1372,7 +1372,7 @@ class IDSMainWindow(QMainWindow):
                     'category': result.get('category', ''),
                 }
         except Exception:
-            pass
+            self._log("[DEBUG] 威胁情报查询失败，回退到本地黑名单")
 
         # Fallback: 检查本地黑名单
         local_blacklist = {
@@ -1487,15 +1487,17 @@ class IDSMainWindow(QMainWindow):
                 self.lbl_hosts.setText("Hosts: 0")
                 self.lbl_ano.setText("Anomaly: 0")
 
-            # ML 检测器状态
-            if self.engine and self.engine.ml_detector:
-                ml_ready = self.engine.ml_detector.is_ready()
-                if ml_ready:
-                    ml_stats = self.engine.ml_detector.get_statistics()
-                    self.lbl_ml.setText(
-                        "ML: {0}/{1}".format(
-                            ml_stats.get('anomalies', 0),
-                            ml_stats.get('total_checked', 0)))
+            # ML 检测器状态（使用 anomaly_detector 内部的 ML 实例）
+            if self.engine and self.engine.anomaly_detector.ml_detector:
+                ad_ml = self.engine.anomaly_detector.ml_detector
+                if ad_ml.is_ready():
+                    s = ad_ml.get_statistics()
+                    preds = s.get('total_predictions', 0)
+                    anoms = s.get('total_anomalies', 0)
+                    if preds > 0:
+                        self.lbl_ml.setText(f"ML: {anoms} anomalies")
+                    else:
+                        self.lbl_ml.setText("ML: Ready")
                 else:
                     self.lbl_ml.setText("ML: not trained")
             else:
@@ -1552,7 +1554,8 @@ class IDSMainWindow(QMainWindow):
                     QTableWidgetItem(alert.description))
 
         except Exception:
-            pass
+            import traceback
+            self._log(f"[WARN] UI 刷新异常（将在下次定时器触发时重试）: {traceback.format_exc()}")
 
         # 每 5 秒刷新统计图表 + 告警表格 + 攻击链
         if self._chart_time_counter % 5 == 0:
