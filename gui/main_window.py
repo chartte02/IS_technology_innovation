@@ -1495,7 +1495,7 @@ class IDSMainWindow(QMainWindow):
                     preds = s.get('total_predictions', 0)
                     anoms = s.get('total_anomalies', 0)
                     if preds > 0:
-                        self.lbl_ml.setText(f"ML: {anoms}/{preds}")
+                        self.lbl_ml.setText(f"ML: {anoms} anomalies")
                     else:
                         self.lbl_ml.setText("ML: Ready")
                 else:
